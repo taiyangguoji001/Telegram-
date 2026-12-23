@@ -772,6 +772,8 @@ class TGCollectorV4:
         self.collected_members = load_json_safe(MEM_CACHE_PATH, [])
         self.group_cursors = load_json_safe(CURSORS_PATH, {})
         self.last_issues = load_json_safe(ISSUES_PATH, [])
+        self._cache_size_last_scan = 0.0
+        self._cache_size_text = None
         self.filtered_messages = []
         self.current_page = 1
         self.total_pages = 1
@@ -1461,8 +1463,11 @@ class TGCollectorV4:
             self.log_expanded = True
 
     def _update_cache_label(self):
-        sz = fmt_size(dir_size_bytes(CACHE_DIR))
-        self.lbl_cache_size.configure(text=f"缓存: {sz}")
+        now = time.monotonic()
+        if self._cache_size_text is None or now - self._cache_size_last_scan >= 5.0:
+            self._cache_size_text = fmt_size(dir_size_bytes(CACHE_DIR))
+            self._cache_size_last_scan = now
+        self.lbl_cache_size.configure(text=f"缓存: {self._cache_size_text}")
 
     def _update_issue_btn(self):
         n = len(self.last_issues)
@@ -1489,6 +1494,7 @@ class TGCollectorV4:
         self.last_issues = []
         self._refresh_filtered_messages(reset_page=True)
         self._render_members_tree()
+        self._cache_size_text = None
         self._update_cache_label()
         self._update_issue_btn()
         if self.current_nav == "settings":
@@ -2705,9 +2711,14 @@ class TGCollectorV4:
             save_now = (batch_no == 1) or ((now_m - last_disk_ts) >= 5.0)
             if save_now:
                 last_disk_ts = now_m
-            commit_snapshot(final=False, save_disk=save_now)
+            refresh_now = (
+                (not state["ui_shown"] and group_members_map)
+                or (now_m - last_ui_ts >= 1.8)
+            )
+            if save_now or refresh_now:
+                commit_snapshot(final=False, save_disk=save_now)
 
-            if (not state["ui_shown"] and group_members_map) or (now_m - last_ui_ts >= 1.8):
+            if refresh_now:
                 state["ui_shown"] = True
                 last_ui_ts = now_m
                 self.ui(self._refresh_filtered_messages, reset_page=False)
@@ -3607,7 +3618,7 @@ class TGCollectorV4:
             messagebox.showerror("缺少依赖", "未安装 openpyxl，请先执行：pip install openpyxl")
             return
         members = self._get_display_members()
-        messages = self.filtered_messages if self.filtered_messages else self.collected_messages
+        messages = self.filtered_messages
         if not members and not messages:
             messagebox.showinfo("无数据", "当前没有可导出的记录。")
             return
